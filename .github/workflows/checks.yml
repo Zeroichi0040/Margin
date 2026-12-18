@@ -1,0 +1,27 @@
+name: Margin checks
+on:
+  push:
+  pull_request:
+permissions:
+  contents: read
+jobs:
+  offline:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Journal, privacy and backup behavior
+        run: node tests/core-smoke.cjs
+      - name: Android contracts and packaging guard
+        run: python3 tests/platform-check.py
+      - name: Check test and build syntax
+        run: |
+          for file in *.cjs tests/*.cjs; do node --check "$file"; done
+          bash -n build.sh
+          bash -n fetch-build-deps.sh
+          python3 -m py_compile package.py

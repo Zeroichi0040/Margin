@@ -25,7 +25,6 @@ import org.json.JSONObject;
 
 public final class MainActivity extends Activity {
     private static final int SAVE=41, PICK=42, MAX=12*1024*1024;
-    private static final String DOT=""; // Configure locally for a personal build.
     private WebView app;
     private boolean exportPending;
 
@@ -91,13 +90,22 @@ public final class MainActivity extends Activity {
                 }
             });
         }
+        // Old bundles cannot supply a recipient. Never guess one.
         @JavascriptInterface public void emailDot(String text) {
-            if(text==null || text.trim().isEmpty()||text.length()>160000)return;
-            if(DOT.isEmpty()){runOnUiThread(()->toast("Dot address is not configured. Copy the prompt instead."));return;}
+            runOnUiThread(()->toast("Configure Dot in Saves and use Draft to Dot."));
+        }
+        @JavascriptInterface public void draftDot(String recipient, String text) {
+            if (recipient == null || recipient.length() > 254 ||
+                    !recipient.matches("(?i)[a-z0-9_+-]+(?:[.][a-z0-9_+-]+)*@[a-z0-9-]+(?:[.][a-z0-9-]+)+") ||
+                    text == null || text.trim().isEmpty() || text.length() > 160000) {
+                runOnUiThread(()->toast("Check the address or copy the packet manually."));
+                return;
+            }
             runOnUiThread(()->{
-                final Uri message=Uri.parse("mailto:"+DOT+"?subject="+Uri.encode("Margin roleplay")+"&body="+Uri.encode(text));
-                try{startActivity(new Intent(Intent.ACTION_SENDTO,message));}
-                catch(RuntimeException failure){toast("No email composer opened. Copy the prompt instead.");}
+                Uri message = Uri.parse("mailto:" + Uri.encode(recipient, "@")
+                        + "?subject=Margin%20roleplay&body=" + Uri.encode(text));
+                try { startActivity(new Intent(Intent.ACTION_SENDTO, message)); }
+                catch (RuntimeException failure) { toast("No email composer opened. Copy the prompt instead."); }
             });
         }
         @JavascriptInterface public void importData() {
@@ -138,7 +146,7 @@ public final class MainActivity extends Activity {
                         if(bytes.size()+n>MAX)throw new IllegalArgumentException();
                         bytes.write(buffer,0,n);
                     }
-                    final String dataText=new String(bytes.toByteArray(),StandardCharsets.UTF_8);
+                    final String dataText=StandardCharsets.UTF_8.newDecoder().decode(java.nio.ByteBuffer.wrap(bytes.toByteArray())).toString();
                     runOnUiThread(()->app.evaluateJavascript("window.MarginImport("+JSONObject.quote(dataText)+")",null));
                 }catch(Exception e){runOnUiThread(()->toast("Couldn’t open that backup."));}
             }).start();
