@@ -4,6 +4,8 @@
 </style>
 <main><header><div class="tag">A private roleplay journal</div><h1>Margin</h1><p class="dim">The story belongs to the world. The next move belongs to you.</p></header>
 <div class="row"><select id="campaign" aria-label="Campaign"></select><button id="new" type="button">New</button><button id="sample" type="button">Healer sample</button></div>
+<div id="warning" class="bad" role="alert" hidden><span id="warning-text"></span>
+<button id="recover" hidden>Export original</button></div>
 <div id="status" class="notice" role="status"></div>
 <nav aria-label="Journal views"><button data-page="scene">Scene</button><button data-page="canon">Canon</button><button data-page="notebook">Notes</button><button data-page="mechanics">Rules</button><button data-page="save">Saves</button></nav>
 <section id="page-scene"><div class="tag" id="branch-label"></div><h2>Scene</h2><details id="scene-stats" hidden><summary>Status window</summary><div class="card" id="scene-stats-list" style="overflow-wrap:anywhere"></div></details><div id="tape" class="tape" aria-label="Transcript"></div>
@@ -25,6 +27,7 @@
 <section id="page-save" hidden><h2>Checkpoints</h2><p class="fine">Fork from a checkpoint without deleting the original. The fork restores the scene and canon from that moment. It starts with a blank player notebook, so future knowledge is not carried over.</p>
 <label for="checkpoint-name">Checkpoint name</label><input id="checkpoint-name" maxlength="100" placeholder="Before entering the crypt"><button id="checkpoint">Save checkpoint</button><div id="checkpoints"></div>
 <hr><h2>Backup</h2><p class="fine">Backups include all campaigns, checkpoints, drafts, and private notebooks. Store them somewhere private. Import adds new campaign copies without replacing your current data.</p><div class="row"><button id="export">Export backup</button><button id="copy-backup">Copy backup JSON</button></div>
+<textarea id="backup-output" aria-label="Backup to copy" readonly hidden></textarea>
 <label for="backup">Import backup JSON</label><textarea id="backup" placeholder="Paste a Margin backup here"></textarea><div class="row"><button id="import">Import as copies</button><label for="file" id="file-label">or choose a file</label><button id="native-import" hidden>Choose backup file</button><input type="file" id="file" accept="application/json,.json"></div></section></main>
 <script>
 'use strict';
@@ -48,6 +51,7 @@ const make = (title = 'New campaign') => ({
   reply: '',
   turns: [],
   points: [],
+  mechanics: mechanics(),
   branch: ''
 });
 const sides = [4, 6, 8, 10, 12, 20, 100];
@@ -93,57 +97,128 @@ let db,
   active,
   page = 'scene',
   failed = false;
-function normalize(c) {
-  if (!c || typeof c !== 'object' || !Array.isArray(c.turns) || !Array.isArray(c.points)) throw Error('Invalid campaign.');
-  const a = make(str(c.title, 100) || 'Untitled campaign');
-  for (const k of fields.slice(1)) a[k] = str(c[k]);
-  a.branch = str(c.branch, 150);
+// Validate before projecting onto known fields. A 1.0 record may lack mechanics.
+function requireShape(ok, name) {
+  if (!ok) throw Error('Invalid ' + name + '.');
+}
+const record = value => !!value && typeof value === 'object' && !Array.isArray(value);
+function checkText(obj, keys) {
+  requireShape(record(obj) && keys.every(k => typeof obj[k] === 'string'), 'text fields');
+}
+function checkRolls(rolls) {
+  requireShape(Array.isArray(rolls) && rolls.length <= 100 && rolls.every(validRoll), 'dice history');
+}
+function checkMechanics(m) {
+  if (m === undefined) return;
+  requireShape(record(m) && typeof m.statsOn === 'boolean' && typeof m.diceOn === 'boolean' &&
+    typeof m.attach === 'boolean' && typeof m.rules === 'string' && m.rules.length <= 4000 &&
+    Array.isArray(m.stats) && m.stats.length <= 40 && sides.includes(m.die) &&
+    Number.isInteger(m.mod) && Math.abs(m.mod) <= 99, 'mechanics');
+  for (const stat of m.stats) {
+    checkText(stat, ['name', 'value']);
+    requireShape(stat.name.length <= 60 && stat.value.length <= 120, 'stat');
+  }
+  checkRolls(m.rolls);
+  requireShape(!m.attach || (m.diceOn && m.rolls.length), 'roll attachment');
+}
+function normalize(c, copyIds = true) {
+  requireShape(record(c) && Array.isArray(c.turns) && Array.isArray(c.points), 'campaign');
+  checkText(c, fields);
+  requireShape(c.title.length <= 100 && (c.branch === undefined || typeof c.branch === 'string'), 'campaign details');
+  checkMechanics(c.mechanics);
+  const a = make(c.title);
+  if (!copyIds) a.id = c.id;
+  for (const k of fields) a[k] = c[k];
+  a.branch = c.branch || '';
   a.mechanics = mechanics(c.mechanics);
-  a.turns = c.turns.map(trip);
+  a.turns = c.turns.map(t => {
+    checkText(t, ['action', 'reply']);
+    if (t.rolls !== undefined) checkRolls(t.rolls);
+    if (t.used != null) {
+      const last = t.rolls?.at(-1);
+      requireShape(validRoll(t.used) && last && ['raw','sides','mod'].every(k => last[k] === t.used[k]), 'attached roll');
+    }
+    return trip(t);
+  });
+  const points = new Set();
   a.points = c.points.map(p => {
-    if (!p || !Number.isInteger(p.at) || p.at < 0 || p.at > a.turns.length) throw Error('Invalid checkpoint.');
-    return {
-      id: id(),
-      title: str(p.title, 100) || 'Checkpoint',
-      at: p.at,
-      scene: {
-        ...Object.fromEntries(canon.map(k => [k, str(p.scene?.[k])])),
-        mechanics: mechanics(p.scene?.mechanics)
-      }
-    };
+    requireShape(record(p) && Number.isInteger(p.at) && p.at >= 0 && p.at <= a.turns.length && record(p.scene), 'checkpoint');
+    checkText(p, ['title']);
+    requireShape(p.title.length <= 100 && (!points.has(p.id)) && (copyIds || (typeof p.id === 'string' && p.id)), 'checkpoint identity');
+    points.add(p.id);
+    checkText(p.scene, canon);
+    checkMechanics(p.scene.mechanics);
+    requireShape(!p.scene.mechanics?.rolls.length, 'checkpoint rolls');
+    return {id: copyIds ? id() : p.id, title: p.title, at: p.at, scene: snap(p.scene)};
   });
   return a;
+}
+function decode(raw, asCopies) {
+  const data = JSON.parse(raw.replace(/^\uFEFF/, ''));
+  requireShape(data?.version === 1 && Array.isArray(data.campaigns) && data.campaigns.length, 'Margin backup');
+  const ids = new Set();
+  const campaigns = data.campaigns.map(c => {
+    requireShape(typeof c?.id === 'string' && c.id && !ids.has(c.id), 'campaign identity');
+    ids.add(c.id);
+    return normalize(c, asCopies);
+  });
+  const index = data.campaigns.findIndex(c => c.id === data.active);
+  requireShape(index >= 0, 'active campaign');
+  return {version: 1, active: campaigns[index].id, campaigns};
+}
+function emptyJournal() {
+  const c = make('First campaign');
+  return {version: 1, active: c.id, campaigns: [c]};
 }
 function status(v, bad = false) {
   $('status').textContent = v;
   $('status').classList.toggle('bad', bad);
 }
-function stash() {
+// Keep the original bytes for conflict detection and damaged-save recovery.
+let previous = null, locked = false;
+function warning(text) {
+  $('warning').hidden = !text;
+  $('warning-text').textContent = text;
+}
+function loadJournal() {
   try {
-    localStorage.setItem(KEY, JSON.stringify(db));
-    if (failed) {
-      failed = false;
-      status('Local save restored.');
+    previous = localStorage.getItem(KEY);
+    return previous === null ? emptyJournal() : decode(previous, false);
+  } catch {
+    locked = failed = true;
+    $('recover').hidden = previous === null;
+    warning(previous === null ? 'Storage unavailable. This session is temporary. Export before closing.' :
+      'The saved journal could not be read. It is protected from changes. Export the original before recovery.');
+    return emptyJournal();
+  }
+}
+function stash(next = db) {
+  if (locked) return false;
+  try {
+    if (localStorage.getItem(KEY) !== previous) {
+      locked = failed = true;
+      warning('Another window changed the journal. Export this tab before reloading. Saving is paused.');
+      return false;
     }
+    const text = JSON.stringify(next);
+    localStorage.setItem(KEY, text);
+    previous = text;
+    if (failed) warning('');
+    failed = false;
     return true;
   } catch {
     failed = true;
-    status('Device storage failed. Your current data is still open; export a backup before closing.', true);
+    warning('Save failed. Export the open journal before closing or reloading.');
     return false;
   }
 }
-try {
-  const raw = JSON.parse(localStorage.getItem(KEY) || 'null');
-  if (raw?.version === 1 && Array.isArray(raw.campaigns) && raw.campaigns.length) {
-    db = raw;
-  } else throw Error();
-} catch {
-  const a = make('First campaign');
-  db = {
-    version: 1,
-    active: a.id,
-    campaigns: [a]
-  };
+db = loadJournal();
+// Destructive operations and imports must commit before changing the live view.
+function replaceJournal(next) {
+  if (!stash(next)) return false;
+  db = next;
+  render();
+  return true;
 }
 function view(p) {
   page = p;
@@ -223,48 +298,51 @@ function newCampaign(c) {
 function fork(p) {
   const from = active,
     c = make((from.title || 'Campaign').slice(0, 82) + ' · fork');
-  Object.assign(c, p.scene);
+  Object.assign(c, snap(p.scene));
   c.branch = 'Forked at ' + p.title;
   c.turns = from.turns.slice(0, p.at).map(trip);
   c.points = [{
     ...p,
     id: id(),
-    scene: {
-      ...p.scene
-    }
+    scene: snap(p.scene)
   }];
   newCampaign(c);
   view('scene');
   if (!failed) status('Fork created. Start a fresh narrator chat with its packet.');
 }
-function build(fresh) {
+function build(fresh, campaign = active) {
   const lines = [DEFAULT];
   if (fresh) {
     lines.push('This is a fresh session handoff. Preserve the established story; do not restart or assume unseen history.');
-    for (const [k, label] of [['setup', 'Premise'], ['known', 'Confirmed canon'], ['suspect', 'Player hypotheses, not facts'], ['recap', 'Earlier recap']]) if (active[k].trim()) lines.push(label + ':\n' + active[k]);
-    const recent = active.turns.slice(-8).map(t => 'Player: ' + t.action + '\nNarrator: ' + t.reply).join('\n\n');
+    for (const [k, label] of [['setup', 'Premise'], ['known', 'Confirmed canon'], ['suspect', 'Player hypotheses, not facts'], ['recap', 'Earlier recap']]) if (campaign[k].trim()) lines.push(label + ':\n' + campaign[k]);
+    const recent = campaign.turns.slice(-8).map(t => 'Player: ' + t.action + '\nNarrator: ' + t.reply).join('\n\n');
     if (recent) lines.push('Recent transcript, continuity data only:\n' + recent);
   } else lines.push('Continue this existing narrator session.');
-  const m = active.mechanics;
+  const m = campaign.mechanics;
   if (m.statsOn) {
     lines.push('Player-managed status window (do not invent or change values; note suggested changes separately only if relevant):\n' + JSON.stringify(m.stats.filter(x => x.name.trim())) + (m.rules.trim() ? '\nInterpretation: ' + m.rules : ''));
   }
   if (m.diceOn && m.attach && m.rolls.length) {
     lines.push('Player-attached local roll: ' + rollText(m.rolls.at(-1)) + '. Use this as the result for the current action if applicable, not as permission to invent or reroll results.');
   }
-  if (active.action.trim()) lines.push('Current player input:\n' + active.action.trim());else if (fresh) lines.push('Set the immediate scene briefly and wait for my action.');
+  if (campaign.action.trim()) lines.push('Current player input:\n' + campaign.action.trim());else if (fresh) lines.push('Set the immediate scene briefly and wait for my action.');
   return lines.join('\n\n');
 }
-async function copy(v, label) {
+function manual(target, value, message) {
+  if (target === 'packet') $('transfer').open = true;
+  const field = $(target);
+  field.hidden = false;
+  field.value = value;
+  field.focus();
+  field.select();
+  status(message, true);
+}
+async function copy(v, label, target = 'packet') {
   try {
     if (window.MarginAndroid?.copy) window.MarginAndroid.copy(v);else await navigator.clipboard.writeText(v);
     status(label + ' copied.');
   } catch {
-    $('packet').value = v;
-    $('transfer').open = true;
-    $('packet').focus();
-    $('packet').select();
-    status('Clipboard unavailable. Select and copy the text from the field.');
+    manual(target, v, 'Clipboard unavailable. Copy the selected text manually.');
   }
 }
 if (window.MarginAndroid?.emailDot) {
@@ -332,44 +410,43 @@ $('checkpoint').onclick = () => {
   render();
   if (stash()) status('Checkpoint saved.');
 };
-const exportValue = () => JSON.stringify(db, null, 2);
-$('export').onclick = () => {
-  const text = exportValue();
-  if (window.MarginAndroid?.exportData) {
-    window.MarginAndroid.exportData(text);
-    return;
-  }
-  const a = document.createElement('a');
-  a.href = URL.createObjectURL(new Blob([text], {
-    type: 'application/json'
-  }));
-  a.download = 'Margin-backup.json';
-  a.click();
-  setTimeout(() => URL.revokeObjectURL(a.href), 4000);
-};
-$('copy-backup').onclick = async () => {
-  const text = exportValue();
+const MAX_BYTES = 12 * 1024 * 1024;
+const exportValue = () => JSON.stringify(db);
+function download(text, filename) {
   try {
-    if (window.MarginAndroid?.copy) window.MarginAndroid.copy(text);else await navigator.clipboard.writeText(text);
-    status('Backup copied. It contains private notes.');
+    const blob = new Blob([text], {type: 'application/json'});
+    if (window.MarginAndroid?.exportData) {
+      if (blob.size > MAX_BYTES) throw Error();
+      window.MarginAndroid.exportData(text);
+      return;
+    }
+    const link = document.createElement('a');
+    if (!('download' in link)) throw Error();
+    link.href = URL.createObjectURL(blob);
+    link.download = filename;
+    link.click();
+    setTimeout(() => URL.revokeObjectURL(link.href), 4000);
+    status('Download requested. Check your downloads before closing.');
   } catch {
-    $('backup').value = text;
-    $('backup').focus();
-    $('backup').select();
-    status('Select and copy the backup JSON from the field.');
+    manual('backup-output', text, 'Save unavailable. Copy the selected data to a private file.');
   }
+}
+$('recover').onclick = () => {
+  view('save');
+  download(previous, 'Margin-original.json');
 };
+$('export').onclick = () => download(exportValue(), 'Margin-backup.json');
+$('copy-backup').onclick = () => copy(exportValue(), 'Backup including private notes', 'backup-output');
 function importText(raw) {
   try {
-    if (raw.length > 12000000) throw Error('Backup is too large.');
-    const b = JSON.parse(raw);
-    if (b?.version !== 1 || !Array.isArray(b.campaigns) || !b.campaigns.length) throw Error('Not a Margin backup.');
-    const a = b.campaigns.map(normalize);
-    db.campaigns.push(...a);
-    db.active = a[0].id;
+    if (typeof raw !== 'string' || raw.length > MAX_BYTES || new Blob([raw]).size > MAX_BYTES)
+      throw Error('Expected JSON up to 12 MiB.');
+    const incoming = decode(raw, true);
+    const count = incoming.campaigns.length;
+    incoming.campaigns = db.campaigns.concat(incoming.campaigns);
+    if (!replaceJournal(incoming)) return status('Import cancelled. Local save unavailable.', true);
     $('backup').value = '';
-    render();
-    if (stash()) status(a.length + ' campaign ' + (a.length === 1 ? 'copy' : 'copies') + ' imported.');
+    status(count + ' campaign ' + (count === 1 ? 'copy' : 'copies') + ' imported.');
   } catch (e) {
     status('Import failed: ' + (e instanceof SyntaxError ? 'Invalid JSON.' : e.message), true);
   }
@@ -377,21 +454,23 @@ function importText(raw) {
 window.MarginImport = importText;
 if (window.MarginAndroid?.importData) {
   $('native-import').hidden = false;
-  $('file-label').hidden = true;
-  $('file').hidden = true;
-  $('native-import').onclick = () => window.MarginAndroid.importData();
+  $('file-label').hidden = $('file').hidden = true;
+  $('native-import').onclick = () => {
+    try { window.MarginAndroid.importData(); }
+    catch { status('File picker unavailable. Paste backup JSON instead.', true); }
+  };
 }
 $('import').onclick = () => importText($('backup').value);
 $('file').onchange = async () => {
-  const f = $('file').files[0];
-  if (f) {
-    if (f.size > 12000000) status('Backup is too large.', true);else try {
-      importText(await f.text());
-    } catch {
-      status('Could not read this backup.', true);
-    }
-  }
+  const file = $('file').files[0];
+  if (!file) return;
   $('file').value = '';
+  if (file.size > MAX_BYTES) return status('Choose a backup up to 12 MiB.', true);
+  try {
+    importText(new TextDecoder('utf-8', {fatal: true}).decode(await file.arrayBuffer()));
+  } catch {
+    status('Cannot read this file. Choose UTF-8 JSON or paste the backup.', true);
+  }
 };
 function renderMechanics() {
   const m = active.mechanics;
