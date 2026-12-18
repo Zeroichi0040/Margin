@@ -5,7 +5,7 @@ const assert = require('node:assert/strict');
 const path = require('node:path');
 const html = fs.readFileSync(path.join(__dirname, '..', 'app.html'), 'utf8');
 const js = html.split('<script>')[1].split('</script>')[0];
-const start = js.indexOf('try{const raw=');
+const start = js.indexOf('function status(');
 const buildStart = js.indexOf('function build(fresh)');
 const buildEnd = js.indexOf('async function copy(', buildStart);
 assert.ok(start > 0 && buildStart > start && buildEnd > buildStart);

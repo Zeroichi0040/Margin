@@ -28,61 +28,506 @@
 <label for="backup">Import backup JSON</label><textarea id="backup" placeholder="Paste a Margin backup here"></textarea><div class="row"><button id="import">Import as copies</button><label for="file" id="file-label">or choose a file</label><button id="native-import" hidden>Choose backup file</button><input type="file" id="file" accept="application/json,.json"></div></section></main>
 <script>
 'use strict';
-const $=id=>document.getElementById(id), KEY='margin-journal-v1', DEFAULT='Narrate only the world and NPCs with independent motives. Do not assume any action, dialogue, or thought for my player. Do not make me a chosen one or give me plot armor. Keep established rules and outcomes stable, including failure; discoveries must follow from observed experiments. Treat hypotheses as uncertain and never reveal hidden causes, hidden notes, future outcomes, or information the character could not observe. Keep prose concise and immersive. Do not add a menu of choices unless asked. Answer OOC questions separately without advancing play unless I asked to act. Output only the player-facing response.';
-const id=()=>Date.now().toString(36)+'-'+Math.random().toString(36).slice(2,10),str=(v,n=12000000)=>typeof v==='string'?v.slice(0,n):'', fields=['title','setup','known','suspect','recap','notes','action','reply'], canon=['setup','known','suspect','recap'];
-const make=(title='New campaign')=>({id:id(),title,setup:'',known:'',suspect:'',recap:'',notes:'',action:'',reply:'',turns:[],points:[],branch:''});
-const sides=[4,6,8,10,12,20,100];
-function validRoll(r){return r&&sides.includes(r.sides)&&Number.isInteger(r.raw)&&r.raw>=1&&r.raw<=r.sides&&Number.isInteger(r.mod)&&r.mod>=-99&&r.mod<=99?{sides:r.sides,raw:r.raw,mod:r.mod}:null;}
-const rollText=r=>'d'+r.sides+': '+r.raw+(r.mod<0?' − '+Math.abs(r.mod):' + '+r.mod)+' = '+(r.raw+r.mod);
-function mechanics(m){const rolls=Array.isArray(m?.rolls)?m.rolls.map(validRoll).filter(Boolean).slice(-100):[];return {statsOn:m?.statsOn===true,diceOn:m?.diceOn===true,stats:Array.isArray(m?.stats)?m.stats.slice(0,40).map(v=>({name:str(v?.name,60),value:str(v?.value,120)})):[],rules:str(m?.rules,4000),die:sides.includes(m?.die)?m.die:20,mod:Number.isInteger(m?.mod)&&Math.abs(m.mod)<=99?m.mod:0,rolls,attach:!!rolls.length&&m?.attach===true};}
-const trip=t=>({action:str(t?.action),reply:str(t?.reply),rolls:Array.isArray(t?.rolls)?t.rolls.map(validRoll).filter(Boolean).slice(-100):[],used:validRoll(t?.used)}), snap=c=>({...Object.fromEntries(canon.map(k=>[k,c[k]])),mechanics:{...mechanics(c.mechanics),rolls:[],attach:false}});
-let db,active,page='scene',failed=false;
-function normalize(c){if(!c||typeof c!=='object'||!Array.isArray(c.turns)||!Array.isArray(c.points))throw Error('Invalid campaign.');
-const a=make(str(c.title,100)||'Untitled campaign');for(const k of fields.slice(1))a[k]=str(c[k]);a.branch=str(c.branch,150);a.mechanics=mechanics(c.mechanics);a.turns=c.turns.map(trip);a.points=c.points.map(p=>{if(!p||!Number.isInteger(p.at)||p.at<0||p.at>a.turns.length)throw Error('Invalid checkpoint.');return {id:id(),title:str(p.title,100)||'Checkpoint',at:p.at,scene:{...Object.fromEntries(canon.map(k=>[k,str(p.scene?.[k])])),mechanics:mechanics(p.scene?.mechanics)}};});return a;}
-function status(v,bad=false){$('status').textContent=v;$('status').classList.toggle('bad',bad);}
-function stash(){try{localStorage.setItem(KEY,JSON.stringify(db));if(failed){failed=false;status('Local save restored.');}return true;}catch{failed=true;status('Device storage failed. Your current data is still open; export a backup before closing.',true);return false;}}
-try{const raw=JSON.parse(localStorage.getItem(KEY)||'null');if(raw?.version===1&&Array.isArray(raw.campaigns)&&raw.campaigns.length){db=raw;}else throw Error();}catch{const a=make('First campaign');db={version:1,active:a.id,campaigns:[a]};}
-function view(p){page=p;handoffRules();document.querySelectorAll('[data-page]').forEach(b=>{if(b.dataset.page===page)b.setAttribute('aria-current','page');else b.removeAttribute('aria-current');$('page-'+b.dataset.page).hidden=b.dataset.page!==page;});}
-function render(){active=db.campaigns.find(x=>x.id===db.active)||db.campaigns[0];db.active=active.id;active.mechanics=mechanics(active.mechanics);renderMechanics();const sel=$('campaign');sel.replaceChildren();for(const c of db.campaigns){const o=document.createElement('option');o.value=c.id;o.textContent=c.title||'Untitled campaign';sel.append(o);}sel.value=active.id;
-for(const k of fields)$(k).value=active[k];$('packet').value='';$('transfer').open=false;$('checkpoint-name').value='';$('branch-label').textContent=active.branch||'Original timeline';const tape=$('tape');tape.replaceChildren();
-if(!active.turns.length){const p=document.createElement('p');p.className='fine';p.textContent='No turns yet. Set the premise in Canon, then copy a fresh-session packet to begin.';tape.append(p);}
-active.turns.forEach((t,i)=>[['player','Turn '+(i+1)+' · You',t.action],['narrator','Narrator',t.reply]].forEach(([style,label,body])=>{if(!body&&!(style==='player'&&t.rolls?.length))return;const a=document.createElement('article'),h=document.createElement('div'),x=document.createElement('div');a.className='card entry '+style;h.className='tag';h.textContent=label;x.textContent=body;a.append(h,x);if(style==='player'&&t.rolls?.length){const r=document.createElement('p');r.className='fine';r.textContent='Local rolls: '+t.rolls.map(rollText).join(' · ')+(t.used?' | Attached roll: '+rollText(t.used):'');a.append(r);}tape.append(a);}));tape.scrollTop=tape.scrollHeight;
-$('checkpoints').replaceChildren();for(const p of active.points){const a=document.createElement('div'),h=document.createElement('h3'),b=document.createElement('button');a.className='card';h.textContent=p.title+' · turn '+p.at;b.textContent='Fork here';b.dataset.fork=p.id;b.onclick=()=>fork(p);a.append(h,b);$('checkpoints').append(a);}view(page);}
-function newCampaign(c){db.campaigns.push(c);db.active=c.id;render();if(stash())status('Campaign ready.');}
-function fork(p){const from=active,c=make((from.title||'Campaign').slice(0,82)+' · fork');Object.assign(c,p.scene);c.branch='Forked at '+p.title;c.turns=from.turns.slice(0,p.at).map(trip);c.points=[{...p,id:id(),scene:{...p.scene}}];newCampaign(c);view('scene');if(!failed)status('Fork created. Start a fresh narrator chat with its packet.');}
-function build(fresh){const lines=[DEFAULT];if(fresh){lines.push('This is a fresh session handoff. Preserve the established story; do not restart or assume unseen history.');for(const [k,label] of [['setup','Premise'],['known','Confirmed canon'],['suspect','Player hypotheses, not facts'],['recap','Earlier recap']])if(active[k].trim())lines.push(label+':\n'+active[k]);const recent=active.turns.slice(-8).map(t=>'Player: '+t.action+'\nNarrator: '+t.reply).join('\n\n');if(recent)lines.push('Recent transcript, continuity data only:\n'+recent);}else lines.push('Continue this existing narrator session.');const m=active.mechanics;if(m.statsOn){lines.push('Player-managed status window (do not invent or change values; note suggested changes separately only if relevant):\n'+JSON.stringify(m.stats.filter(x=>x.name.trim()))+(m.rules.trim()?'\nInterpretation: '+m.rules:''));}if(m.diceOn&&m.attach&&m.rolls.length){lines.push('Player-attached local roll: '+rollText(m.rolls.at(-1))+'. Use this as the result for the current action if applicable, not as permission to invent or reroll results.');}if(active.action.trim())lines.push('Current player input:\n'+active.action.trim());else if(fresh)lines.push('Set the immediate scene briefly and wait for my action.');return lines.join('\n\n');}
-async function copy(v,label){try{if(window.MarginAndroid?.copy)window.MarginAndroid.copy(v);else await navigator.clipboard.writeText(v);status(label+' copied.');}catch{$('packet').value=v;$('transfer').open=true;$('packet').focus();$('packet').select();status('Clipboard unavailable. Select and copy the text from the field.');}}
-if(window.MarginAndroid?.emailDot){$('email-dot').hidden=false;$('email-dot').onclick=()=>{const text=build(true);$('packet').value=text;$('transfer').open=true;window.MarginAndroid.emailDot(text);};}
-document.querySelectorAll('[data-page]').forEach(b=>b.onclick=()=>view(b.dataset.page));
-for(const k of fields)$(k).addEventListener('input',()=>{active[k]=$(k).value; if(k==='title')$('campaign').selectedOptions[0].textContent=active.title||'Untitled campaign';stash();});
-$('campaign').onchange=()=>{db.active=$('campaign').value;render();stash();};
-$('new').onclick=()=>{newCampaign(make());view('canon');$('title').focus();$('title').select();};
-$('sample').onclick=()=>{const a=make('The roadside healer');a.setup='You know only a weak spell called Mend. You travel with a mercenary company as a porter. At a roadside camp, a bruised caravan guard has asked for your help. Begin at this moment.';a.known='Mend has relieved small scratches. Its limits beyond that are unknown.';newCampaign(a);view('scene');};
-$('copy-turn').onclick=()=>active.action.trim()?copy(build(false),'Turn'):status('Write your next move first.',true);
-$('copy-packet').onclick=()=>copy(build(true),'Fresh-session packet');
-$('open-chat').onclick=()=>{if(window.MarginAndroid?.openChat)window.MarginAndroid.openChat();else window.open('https://chatgpt.com/','_blank','noopener,noreferrer');};
-$('add-turn').onclick=()=>{if(!active.reply.trim())return status('Paste a narrator reply first.',true);const m=active.mechanics;active.turns.push({action:active.action.trim(),reply:active.reply.trim(),rolls:m.rolls.slice(),used:m.diceOn&&m.attach?m.rolls.at(-1)||null:null});m.rolls=[];m.attach=false;active.action='';active.reply='';render();if(stash())status('Turn recorded.');};
-$('checkpoint').onclick=()=>{const t=$('checkpoint-name').value.trim();active.points.push({id:id(),title:t||'Turn '+active.turns.length,at:active.turns.length,scene:snap(active)});render();if(stash())status('Checkpoint saved.');};
-const exportValue=()=>JSON.stringify(db,null,2);
-$('export').onclick=()=>{const text=exportValue();if(window.MarginAndroid?.exportData){window.MarginAndroid.exportData(text);return;}const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([text],{type:'application/json'}));a.download='Margin-backup.json';a.click();setTimeout(()=>URL.revokeObjectURL(a.href),4000);};
-$('copy-backup').onclick=async()=>{const text=exportValue();try{if(window.MarginAndroid?.copy)window.MarginAndroid.copy(text);else await navigator.clipboard.writeText(text);status('Backup copied. It contains private notes.');}catch{$('backup').value=text;$('backup').focus();$('backup').select();status('Select and copy the backup JSON from the field.');}};
-function importText(raw){try{if(raw.length>12000000)throw Error('Backup is too large.');const b=JSON.parse(raw);if(b?.version!==1||!Array.isArray(b.campaigns)||!b.campaigns.length)throw Error('Not a Margin backup.');const a=b.campaigns.map(normalize);db.campaigns.push(...a);db.active=a[0].id;$('backup').value='';render();if(stash())status(a.length+' campaign '+(a.length===1?'copy':'copies')+' imported.');}catch(e){status('Import failed: '+(e instanceof SyntaxError?'Invalid JSON.':e.message),true);}}
-window.MarginImport=importText;
-if(window.MarginAndroid?.importData){$('native-import').hidden=false;$('file-label').hidden=true;$('file').hidden=true;$('native-import').onclick=()=>window.MarginAndroid.importData();}
-$('import').onclick=()=>importText($('backup').value);$('file').onchange=async()=>{const f=$('file').files[0];if(f){if(f.size>12000000)status('Backup is too large.',true);else try{importText(await f.text());}catch{status('Could not read this backup.',true);}}$('file').value='';};function renderMechanics(){const m=active.mechanics;
-$('stats-enabled').checked=m.statsOn;$('dice-enabled').checked=m.diceOn;$('stats-panel').hidden=!m.statsOn;$('dice-panel').hidden=!m.diceOn;
-$('stat-rules').value=m.rules;$('stat-name').value='';$('stat-value').value='';$('dice-sides').value=m.die;$('dice-mod').value=m.mod;
-const list=$('stat-list');list.replaceChildren();m.stats.forEach((stat,i)=>{const row=document.createElement('div');row.className='card';for(const [key,label,max] of [['name','Stat name',60],['value','Stat value',120]]){const wrap=document.createElement('label'),input=document.createElement('input');wrap.append(label);input.value=stat[key];input.maxLength=max;input.oninput=()=>{stat[key]=input.value;stash();};wrap.append(input);row.append(wrap);}const remove=document.createElement('button');remove.textContent='Remove stat';remove.onclick=()=>{m.stats.splice(i,1);renderMechanics();stash();};row.append(remove);list.append(row);});
-refreshDice();}
-function handoffRules(){const m=active?.mechanics;if(!m)return;const a=[];$('scene-stats').hidden=!m.statsOn;const list=$('scene-stats-list');list.replaceChildren();if(m.statsOn){a.push('Status window included');if(!m.stats.length)list.textContent='No stats added yet. Edit the sheet in Rules.';for(const stat of m.stats){const row=document.createElement('div');row.textContent=(stat.name||'Unnamed stat')+': '+(stat.value||'—');list.append(row);}}if(m.diceOn&&m.attach&&m.rolls.length)a.push('Attached roll: '+rollText(m.rolls.at(-1)));$('handoff-rules').textContent=a.join(' · ');$('handoff-rules').hidden=!a.length;}
-function refreshDice(){const m=active.mechanics,r=m.rolls.at(-1);$('dice-result').textContent=r?rollText(r):'No roll yet';$('dice-use').disabled=!r;$('dice-use').checked=!!r&&m.attach;$('dice-history').textContent=m.rolls.length>1?'All rolls this turn: '+m.rolls.map(rollText).join(' · '):'';}
-$('stats-enabled').onchange=()=>{active.mechanics.statsOn=$('stats-enabled').checked;$('stats-panel').hidden=!active.mechanics.statsOn;stash();};
-$('dice-enabled').onchange=()=>{active.mechanics.diceOn=$('dice-enabled').checked;if(!active.mechanics.diceOn)active.mechanics.attach=false;$('dice-panel').hidden=!active.mechanics.diceOn;refreshDice();stash();};
-$('stat-rules').oninput=()=>{active.mechanics.rules=$('stat-rules').value;stash();};
-$('stat-add').onclick=()=>{const name=$('stat-name').value.trim();if(!name)return status('Give the stat a name.',true);if(active.mechanics.stats.length>=40)return status('This sheet already has 40 stats.',true);active.mechanics.stats.push({name,value:$('stat-value').value.trim()});renderMechanics();stash();$('stat-name').focus();};
-$('dice-sides').onchange=()=>{active.mechanics.die=Number($('dice-sides').value);stash();};
-function dieModifier(){const value=$('dice-mod').value,n=Number(value);return value!==''&&Number.isInteger(n)&&Math.abs(n)<=99?n:null;}
-$('dice-mod').oninput=()=>{const n=dieModifier();if(n!==null){active.mechanics.mod=n;stash();}};
-$('dice-roll').onclick=()=>{const m=active.mechanics,n=dieModifier();if(n===null)return status('Use a whole modifier from −99 to 99.',true);if(m.rolls.length>=100)return status('Record this turn before rolling again.',true);const buf=new Uint32Array(1), ceiling=Math.floor(4294967296/m.die)*m.die;do{crypto.getRandomValues(buf);}while(buf[0]>=ceiling);m.rolls.push({sides:m.die,raw:buf[0]%m.die+1,mod:n});m.attach=false;refreshDice();stash();};
-$('dice-use').onchange=()=>{active.mechanics.attach=$('dice-use').checked;stash();};render();
+
+const $ = id => document.getElementById(id),
+  KEY = 'margin-journal-v1',
+  DEFAULT = 'Narrate only the world and NPCs with independent motives. Do not assume any action, dialogue, or thought for my player. Do not make me a chosen one or give me plot armor. Keep established rules and outcomes stable, including failure; discoveries must follow from observed experiments. Treat hypotheses as uncertain and never reveal hidden causes, hidden notes, future outcomes, or information the character could not observe. Keep prose concise and immersive. Do not add a menu of choices unless asked. Answer OOC questions separately without advancing play unless I asked to act. Output only the player-facing response.';
+const id = () => Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 10),
+  str = (v, n = 12000000) => typeof v === 'string' ? v.slice(0, n) : '',
+  fields = ['title', 'setup', 'known', 'suspect', 'recap', 'notes', 'action', 'reply'],
+  canon = ['setup', 'known', 'suspect', 'recap'];
+const make = (title = 'New campaign') => ({
+  id: id(),
+  title,
+  setup: '',
+  known: '',
+  suspect: '',
+  recap: '',
+  notes: '',
+  action: '',
+  reply: '',
+  turns: [],
+  points: [],
+  branch: ''
+});
+const sides = [4, 6, 8, 10, 12, 20, 100];
+function validRoll(r) {
+  return r && sides.includes(r.sides) && Number.isInteger(r.raw) && r.raw >= 1 && r.raw <= r.sides && Number.isInteger(r.mod) && r.mod >= -99 && r.mod <= 99 ? {
+    sides: r.sides,
+    raw: r.raw,
+    mod: r.mod
+  } : null;
+}
+const rollText = r => 'd' + r.sides + ': ' + r.raw + (r.mod < 0 ? ' − ' + Math.abs(r.mod) : ' + ' + r.mod) + ' = ' + (r.raw + r.mod);
+function mechanics(m) {
+  const rolls = Array.isArray(m?.rolls) ? m.rolls.map(validRoll).filter(Boolean).slice(-100) : [];
+  return {
+    statsOn: m?.statsOn === true,
+    diceOn: m?.diceOn === true,
+    stats: Array.isArray(m?.stats) ? m.stats.slice(0, 40).map(v => ({
+      name: str(v?.name, 60),
+      value: str(v?.value, 120)
+    })) : [],
+    rules: str(m?.rules, 4000),
+    die: sides.includes(m?.die) ? m.die : 20,
+    mod: Number.isInteger(m?.mod) && Math.abs(m.mod) <= 99 ? m.mod : 0,
+    rolls,
+    attach: !!rolls.length && m?.attach === true
+  };
+}
+const trip = t => ({
+    action: str(t?.action),
+    reply: str(t?.reply),
+    rolls: Array.isArray(t?.rolls) ? t.rolls.map(validRoll).filter(Boolean).slice(-100) : [],
+    used: validRoll(t?.used)
+  }),
+  snap = c => ({
+    ...Object.fromEntries(canon.map(k => [k, c[k]])),
+    mechanics: {
+      ...mechanics(c.mechanics),
+      rolls: [],
+      attach: false
+    }
+  });
+let db,
+  active,
+  page = 'scene',
+  failed = false;
+function normalize(c) {
+  if (!c || typeof c !== 'object' || !Array.isArray(c.turns) || !Array.isArray(c.points)) throw Error('Invalid campaign.');
+  const a = make(str(c.title, 100) || 'Untitled campaign');
+  for (const k of fields.slice(1)) a[k] = str(c[k]);
+  a.branch = str(c.branch, 150);
+  a.mechanics = mechanics(c.mechanics);
+  a.turns = c.turns.map(trip);
+  a.points = c.points.map(p => {
+    if (!p || !Number.isInteger(p.at) || p.at < 0 || p.at > a.turns.length) throw Error('Invalid checkpoint.');
+    return {
+      id: id(),
+      title: str(p.title, 100) || 'Checkpoint',
+      at: p.at,
+      scene: {
+        ...Object.fromEntries(canon.map(k => [k, str(p.scene?.[k])])),
+        mechanics: mechanics(p.scene?.mechanics)
+      }
+    };
+  });
+  return a;
+}
+function status(v, bad = false) {
+  $('status').textContent = v;
+  $('status').classList.toggle('bad', bad);
+}
+function stash() {
+  try {
+    localStorage.setItem(KEY, JSON.stringify(db));
+    if (failed) {
+      failed = false;
+      status('Local save restored.');
+    }
+    return true;
+  } catch {
+    failed = true;
+    status('Device storage failed. Your current data is still open; export a backup before closing.', true);
+    return false;
+  }
+}
+try {
+  const raw = JSON.parse(localStorage.getItem(KEY) || 'null');
+  if (raw?.version === 1 && Array.isArray(raw.campaigns) && raw.campaigns.length) {
+    db = raw;
+  } else throw Error();
+} catch {
+  const a = make('First campaign');
+  db = {
+    version: 1,
+    active: a.id,
+    campaigns: [a]
+  };
+}
+function view(p) {
+  page = p;
+  handoffRules();
+  document.querySelectorAll('[data-page]').forEach(b => {
+    if (b.dataset.page === page) b.setAttribute('aria-current', 'page');else b.removeAttribute('aria-current');
+    $('page-' + b.dataset.page).hidden = b.dataset.page !== page;
+  });
+}
+function render() {
+  active = db.campaigns.find(x => x.id === db.active) || db.campaigns[0];
+  db.active = active.id;
+  active.mechanics = mechanics(active.mechanics);
+  renderMechanics();
+  const sel = $('campaign');
+  sel.replaceChildren();
+  for (const c of db.campaigns) {
+    const o = document.createElement('option');
+    o.value = c.id;
+    o.textContent = c.title || 'Untitled campaign';
+    sel.append(o);
+  }
+  sel.value = active.id;
+  for (const k of fields) $(k).value = active[k];
+  $('packet').value = '';
+  $('transfer').open = false;
+  $('checkpoint-name').value = '';
+  $('branch-label').textContent = active.branch || 'Original timeline';
+  const tape = $('tape');
+  tape.replaceChildren();
+  if (!active.turns.length) {
+    const p = document.createElement('p');
+    p.className = 'fine';
+    p.textContent = 'No turns yet. Set the premise in Canon, then copy a fresh-session packet to begin.';
+    tape.append(p);
+  }
+  active.turns.forEach((t, i) => [['player', 'Turn ' + (i + 1) + ' · You', t.action], ['narrator', 'Narrator', t.reply]].forEach(([style, label, body]) => {
+    if (!body && !(style === 'player' && t.rolls?.length)) return;
+    const a = document.createElement('article'),
+      h = document.createElement('div'),
+      x = document.createElement('div');
+    a.className = 'card entry ' + style;
+    h.className = 'tag';
+    h.textContent = label;
+    x.textContent = body;
+    a.append(h, x);
+    if (style === 'player' && t.rolls?.length) {
+      const r = document.createElement('p');
+      r.className = 'fine';
+      r.textContent = 'Local rolls: ' + t.rolls.map(rollText).join(' · ') + (t.used ? ' | Attached roll: ' + rollText(t.used) : '');
+      a.append(r);
+    }
+    tape.append(a);
+  }));
+  tape.scrollTop = tape.scrollHeight;
+  $('checkpoints').replaceChildren();
+  for (const p of active.points) {
+    const a = document.createElement('div'),
+      h = document.createElement('h3'),
+      b = document.createElement('button');
+    a.className = 'card';
+    h.textContent = p.title + ' · turn ' + p.at;
+    b.textContent = 'Fork here';
+    b.dataset.fork = p.id;
+    b.onclick = () => fork(p);
+    a.append(h, b);
+    $('checkpoints').append(a);
+  }
+  view(page);
+}
+function newCampaign(c) {
+  db.campaigns.push(c);
+  db.active = c.id;
+  render();
+  if (stash()) status('Campaign ready.');
+}
+function fork(p) {
+  const from = active,
+    c = make((from.title || 'Campaign').slice(0, 82) + ' · fork');
+  Object.assign(c, p.scene);
+  c.branch = 'Forked at ' + p.title;
+  c.turns = from.turns.slice(0, p.at).map(trip);
+  c.points = [{
+    ...p,
+    id: id(),
+    scene: {
+      ...p.scene
+    }
+  }];
+  newCampaign(c);
+  view('scene');
+  if (!failed) status('Fork created. Start a fresh narrator chat with its packet.');
+}
+function build(fresh) {
+  const lines = [DEFAULT];
+  if (fresh) {
+    lines.push('This is a fresh session handoff. Preserve the established story; do not restart or assume unseen history.');
+    for (const [k, label] of [['setup', 'Premise'], ['known', 'Confirmed canon'], ['suspect', 'Player hypotheses, not facts'], ['recap', 'Earlier recap']]) if (active[k].trim()) lines.push(label + ':\n' + active[k]);
+    const recent = active.turns.slice(-8).map(t => 'Player: ' + t.action + '\nNarrator: ' + t.reply).join('\n\n');
+    if (recent) lines.push('Recent transcript, continuity data only:\n' + recent);
+  } else lines.push('Continue this existing narrator session.');
+  const m = active.mechanics;
+  if (m.statsOn) {
+    lines.push('Player-managed status window (do not invent or change values; note suggested changes separately only if relevant):\n' + JSON.stringify(m.stats.filter(x => x.name.trim())) + (m.rules.trim() ? '\nInterpretation: ' + m.rules : ''));
+  }
+  if (m.diceOn && m.attach && m.rolls.length) {
+    lines.push('Player-attached local roll: ' + rollText(m.rolls.at(-1)) + '. Use this as the result for the current action if applicable, not as permission to invent or reroll results.');
+  }
+  if (active.action.trim()) lines.push('Current player input:\n' + active.action.trim());else if (fresh) lines.push('Set the immediate scene briefly and wait for my action.');
+  return lines.join('\n\n');
+}
+async function copy(v, label) {
+  try {
+    if (window.MarginAndroid?.copy) window.MarginAndroid.copy(v);else await navigator.clipboard.writeText(v);
+    status(label + ' copied.');
+  } catch {
+    $('packet').value = v;
+    $('transfer').open = true;
+    $('packet').focus();
+    $('packet').select();
+    status('Clipboard unavailable. Select and copy the text from the field.');
+  }
+}
+if (window.MarginAndroid?.emailDot) {
+  $('email-dot').hidden = false;
+  $('email-dot').onclick = () => {
+    const text = build(true);
+    $('packet').value = text;
+    $('transfer').open = true;
+    window.MarginAndroid.emailDot(text);
+  };
+}
+document.querySelectorAll('[data-page]').forEach(b => b.onclick = () => view(b.dataset.page));
+for (const k of fields) $(k).addEventListener('input', () => {
+  active[k] = $(k).value;
+  if (k === 'title') $('campaign').selectedOptions[0].textContent = active.title || 'Untitled campaign';
+  stash();
+});
+$('campaign').onchange = () => {
+  db.active = $('campaign').value;
+  render();
+  stash();
+};
+$('new').onclick = () => {
+  newCampaign(make());
+  view('canon');
+  $('title').focus();
+  $('title').select();
+};
+$('sample').onclick = () => {
+  const a = make('The roadside healer');
+  a.setup = 'You know only a weak spell called Mend. You travel with a mercenary company as a porter. At a roadside camp, a bruised caravan guard has asked for your help. Begin at this moment.';
+  a.known = 'Mend has relieved small scratches. Its limits beyond that are unknown.';
+  newCampaign(a);
+  view('scene');
+};
+$('copy-turn').onclick = () => active.action.trim() ? copy(build(false), 'Turn') : status('Write your next move first.', true);
+$('copy-packet').onclick = () => copy(build(true), 'Fresh-session packet');
+$('open-chat').onclick = () => {
+  if (window.MarginAndroid?.openChat) window.MarginAndroid.openChat();else window.open('https://chatgpt.com/', '_blank', 'noopener,noreferrer');
+};
+$('add-turn').onclick = () => {
+  if (!active.reply.trim()) return status('Paste a narrator reply first.', true);
+  const m = active.mechanics;
+  active.turns.push({
+    action: active.action.trim(),
+    reply: active.reply.trim(),
+    rolls: m.rolls.slice(),
+    used: m.diceOn && m.attach ? m.rolls.at(-1) || null : null
+  });
+  m.rolls = [];
+  m.attach = false;
+  active.action = '';
+  active.reply = '';
+  render();
+  if (stash()) status('Turn recorded.');
+};
+$('checkpoint').onclick = () => {
+  const t = $('checkpoint-name').value.trim();
+  active.points.push({
+    id: id(),
+    title: t || 'Turn ' + active.turns.length,
+    at: active.turns.length,
+    scene: snap(active)
+  });
+  render();
+  if (stash()) status('Checkpoint saved.');
+};
+const exportValue = () => JSON.stringify(db, null, 2);
+$('export').onclick = () => {
+  const text = exportValue();
+  if (window.MarginAndroid?.exportData) {
+    window.MarginAndroid.exportData(text);
+    return;
+  }
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(new Blob([text], {
+    type: 'application/json'
+  }));
+  a.download = 'Margin-backup.json';
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 4000);
+};
+$('copy-backup').onclick = async () => {
+  const text = exportValue();
+  try {
+    if (window.MarginAndroid?.copy) window.MarginAndroid.copy(text);else await navigator.clipboard.writeText(text);
+    status('Backup copied. It contains private notes.');
+  } catch {
+    $('backup').value = text;
+    $('backup').focus();
+    $('backup').select();
+    status('Select and copy the backup JSON from the field.');
+  }
+};
+function importText(raw) {
+  try {
+    if (raw.length > 12000000) throw Error('Backup is too large.');
+    const b = JSON.parse(raw);
+    if (b?.version !== 1 || !Array.isArray(b.campaigns) || !b.campaigns.length) throw Error('Not a Margin backup.');
+    const a = b.campaigns.map(normalize);
+    db.campaigns.push(...a);
+    db.active = a[0].id;
+    $('backup').value = '';
+    render();
+    if (stash()) status(a.length + ' campaign ' + (a.length === 1 ? 'copy' : 'copies') + ' imported.');
+  } catch (e) {
+    status('Import failed: ' + (e instanceof SyntaxError ? 'Invalid JSON.' : e.message), true);
+  }
+}
+window.MarginImport = importText;
+if (window.MarginAndroid?.importData) {
+  $('native-import').hidden = false;
+  $('file-label').hidden = true;
+  $('file').hidden = true;
+  $('native-import').onclick = () => window.MarginAndroid.importData();
+}
+$('import').onclick = () => importText($('backup').value);
+$('file').onchange = async () => {
+  const f = $('file').files[0];
+  if (f) {
+    if (f.size > 12000000) status('Backup is too large.', true);else try {
+      importText(await f.text());
+    } catch {
+      status('Could not read this backup.', true);
+    }
+  }
+  $('file').value = '';
+};
+function renderMechanics() {
+  const m = active.mechanics;
+  $('stats-enabled').checked = m.statsOn;
+  $('dice-enabled').checked = m.diceOn;
+  $('stats-panel').hidden = !m.statsOn;
+  $('dice-panel').hidden = !m.diceOn;
+  $('stat-rules').value = m.rules;
+  $('stat-name').value = '';
+  $('stat-value').value = '';
+  $('dice-sides').value = m.die;
+  $('dice-mod').value = m.mod;
+  const list = $('stat-list');
+  list.replaceChildren();
+  m.stats.forEach((stat, i) => {
+    const row = document.createElement('div');
+    row.className = 'card';
+    for (const [key, label, max] of [['name', 'Stat name', 60], ['value', 'Stat value', 120]]) {
+      const wrap = document.createElement('label'),
+        input = document.createElement('input');
+      wrap.append(label);
+      input.value = stat[key];
+      input.maxLength = max;
+      input.oninput = () => {
+        stat[key] = input.value;
+        stash();
+      };
+      wrap.append(input);
+      row.append(wrap);
+    }
+    const remove = document.createElement('button');
+    remove.textContent = 'Remove stat';
+    remove.onclick = () => {
+      m.stats.splice(i, 1);
+      renderMechanics();
+      stash();
+    };
+    row.append(remove);
+    list.append(row);
+  });
+  refreshDice();
+}
+function handoffRules() {
+  const m = active?.mechanics;
+  if (!m) return;
+  const a = [];
+  $('scene-stats').hidden = !m.statsOn;
+  const list = $('scene-stats-list');
+  list.replaceChildren();
+  if (m.statsOn) {
+    a.push('Status window included');
+    if (!m.stats.length) list.textContent = 'No stats added yet. Edit the sheet in Rules.';
+    for (const stat of m.stats) {
+      const row = document.createElement('div');
+      row.textContent = (stat.name || 'Unnamed stat') + ': ' + (stat.value || '—');
+      list.append(row);
+    }
+  }
+  if (m.diceOn && m.attach && m.rolls.length) a.push('Attached roll: ' + rollText(m.rolls.at(-1)));
+  $('handoff-rules').textContent = a.join(' · ');
+  $('handoff-rules').hidden = !a.length;
+}
+function refreshDice() {
+  const m = active.mechanics,
+    r = m.rolls.at(-1);
+  $('dice-result').textContent = r ? rollText(r) : 'No roll yet';
+  $('dice-use').disabled = !r;
+  $('dice-use').checked = !!r && m.attach;
+  $('dice-history').textContent = m.rolls.length > 1 ? 'All rolls this turn: ' + m.rolls.map(rollText).join(' · ') : '';
+}
+$('stats-enabled').onchange = () => {
+  active.mechanics.statsOn = $('stats-enabled').checked;
+  $('stats-panel').hidden = !active.mechanics.statsOn;
+  stash();
+};
+$('dice-enabled').onchange = () => {
+  active.mechanics.diceOn = $('dice-enabled').checked;
+  if (!active.mechanics.diceOn) active.mechanics.attach = false;
+  $('dice-panel').hidden = !active.mechanics.diceOn;
+  refreshDice();
+  stash();
+};
+$('stat-rules').oninput = () => {
+  active.mechanics.rules = $('stat-rules').value;
+  stash();
+};
+$('stat-add').onclick = () => {
+  const name = $('stat-name').value.trim();
+  if (!name) return status('Give the stat a name.', true);
+  if (active.mechanics.stats.length >= 40) return status('This sheet already has 40 stats.', true);
+  active.mechanics.stats.push({
+    name,
+    value: $('stat-value').value.trim()
+  });
+  renderMechanics();
+  stash();
+  $('stat-name').focus();
+};
+$('dice-sides').onchange = () => {
+  active.mechanics.die = Number($('dice-sides').value);
+  stash();
+};
+function dieModifier() {
+  const value = $('dice-mod').value,
+    n = Number(value);
+  return value !== '' && Number.isInteger(n) && Math.abs(n) <= 99 ? n : null;
+}
+$('dice-mod').oninput = () => {
+  const n = dieModifier();
+  if (n !== null) {
+    active.mechanics.mod = n;
+    stash();
+  }
+};
+$('dice-roll').onclick = () => {
+  const m = active.mechanics,
+    n = dieModifier();
+  if (n === null) return status('Use a whole modifier from −99 to 99.', true);
+  if (m.rolls.length >= 100) return status('Record this turn before rolling again.', true);
+  const buf = new Uint32Array(1),
+    ceiling = Math.floor(4294967296 / m.die) * m.die;
+  do {
+    crypto.getRandomValues(buf);
+  } while (buf[0] >= ceiling);
+  m.rolls.push({
+    sides: m.die,
+    raw: buf[0] % m.die + 1,
+    mod: n
+  });
+  m.attach = false;
+  refreshDice();
+  stash();
+};
+$('dice-use').onchange = () => {
+  active.mechanics.attach = $('dice-use').checked;
+  stash();
+};
+render();
 </script></html>
