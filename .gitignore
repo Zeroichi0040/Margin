@@ -1,0 +1,16 @@
+/deps/
+/build/
+/dist/
+/.private-signing/
+/node_modules/
+/.venv/
+__pycache__/
+*.apk
+*.jks
+*.keystore
+*.p12
+*.pem
+*.key
+.env
+.env.*
+Margin-backup*.json
