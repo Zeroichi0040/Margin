@@ -53,3 +53,13 @@ These are proposed directions, not blanket authorization to implement every feat
 - Add regression tests for changed behavior: privacy boundaries, OOC no-mutation, fork isolation, migrations, malformed backups, dice/rule consistency, and idempotent state updates as applicable.
 - Test actual Android and PC paths when available; distinguish automated checks, simulated tests, and physical device verification. Report what passed, failed, or was not run.
 - Keep README/build instructions and relevant docs accurate. Record major architectural decisions and tradeoffs; do not invent test commands or report unverified success.
+
+## Source intake notes
+
+The owner provided the Margin 1.1 ZIP. Inspection confirmed that app.html is the shared, dependency-free HTML/CSS/JavaScript application, with an optional MarginAndroid JavaScript bridge in the Android WebView. The Android package is io.zeroichi.margin, versionName 1.1/versionCode 2, minimum SDK 24. Keep the existing storage key (margin-journal-v1) and version-1 backup compatibility.
+
+PC support should begin with the existing browser build, not a new desktop framework. Validate direct file use, stable persistence, clipboard fallback, backup download/import, desktop layout, and explicit Dot handoffs before considering a packaged desktop wrapper. Browser localStorage is origin/profile dependent; no cross-device sync exists.
+
+The original ZIP has an owner-specific Dot address. Never publish it. The prepared public import copy removes the address and guards native email drafts until configured. Do not commit signing material, private backups, or real transcripts. Preserve the owner's original ZIP separately.
+
+Current qualification: static JS, shell, and Python syntax checks passed. Local Chromium blocked file and localhost navigation, so fresh desktop/browser runtime testing is still outstanding. The 1.0 migration fixture is absent. No APK rebuild or physical-device test was performed during intake. The source import package was prepared locally; this note does not assert that source files have already been pushed.
