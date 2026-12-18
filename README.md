@@ -1,25 +1,53 @@
-# Margin · Private roleplay journal
-Download Margin-Android.apk and tap it from Downloads to install. Android 7 or newer with an updated Android System WebView is required. Android may ask you to allow installs from the app that opened the APK. The APK is privately sideloaded, not published. Android's verifier accepted the signature, and the bundled UI passed offline touch tests at a phone-sized viewport in Chromium. No installation on a real Android handset was tested.
+# Margin
 
-## First session
-1. Open **Healer sample**, or tap **New** and write a premise under **Canon**.
-2. Tap **Copy fresh-session packet → Open ChatGPT** and paste into a new narrator chat. Once it's started, use **Copy turn** for the same conversation. For Dot specifically, use **Email turn to dot**. It opens your email composer with a full continuity packet; review and send it from your verified ChatGPT email account yourself. There is no automatic send. Paste the resulting narration under **Narrator response**, then tap **Record turn**.
-3. Record only established facts in **Canon**. Put hunches under **Unconfirmed hypotheses** if you want the narrator to see them. **Notes** is a separate player notebook and is not added to narrator handoffs. It is not application-level encrypted, and is included in backups.
-4. Save a checkpoint to fork a scene without destroying its original timeline. Use a fresh narrator chat for the fork. The fork restores the canon and transcript to that point, without copying your private notebook.
-5. **Saves → Export backup** writes a JSON file you can restore later. Import adds copies rather than replacing existing campaigns. Keep backups somewhere private. Uninstalling or clearing Android app data removes the local journal.
+Margin is a private, offline roleplay journal. The same self-contained [app.html](app.html) runs in a desktop browser and in the Android WebView. This branch contains **1.2 for review**. No account, web build, server, automatic sync or AI connection is required.
 
-Margin does not sign in to ChatGPT or speak directly to a model. It launches the official app/browser or email composer when you ask, and has no network permission of its own. The public source leaves the Dot address blank. To enable native Dot email drafts in a personal build, set the `DOT` constant locally in `MainActivity.java` and do not commit the personal address. Without an address, the native email button directs you to copy the prompt instead. A future in-app automatic OpenAI integration would need separately configured API access; no API key or payment is needed for the included handoffs.
+## On a PC
 
-## Optional game mechanics
-Under **Rules**, turn on the **Status window** and/or **Dice** for the active campaign. Both start off, including in existing campaigns. The status sheet accepts your own names and text values, so it can track HP, mana, wounds, reputation, or anything else. The narrator does not edit your sheet automatically. Only attach a locally rolled result when you want it included in the next handoff. Back up first if Android asks you to uninstall an earlier build rather than updating it.
+1. Download the raw HTML or extract the repository ZIP. Double-click `app.html` and open it in a regular, current Chromium-based browser. GitHub’s rendered source view does not run the app.
+2. Keep the same browser profile and file location. Local-file storage varies by browser. Moving or renaming the file, switching profiles, clearing site data or using a private window can make the journal disappear. **Export before changing versions or moving files.** Test a separate copy with synthetic data first.
+3. Choose **+ New** to name a campaign and enter its premise in **Canon**, or use **Healer sample**. The campaign selector switches timelines. Under **Canon**, rename the active campaign or choose **Delete campaign** and confirm. Deleting the last campaign leaves a blank journal.
+4. In **Scene**, use **Copy fresh packet** to begin a narrator chat, including after a fork. Use **Copy turn** within an existing chat. **Preview handoff** shows either text. If copying is blocked, copy the selected text manually. **Open ChatGPT** opens an external app or tab without inserting your journal.
+5. Paste the reply, then choose **Record turn**. Copying or previewing never records a turn. Tab and Shift+Tab move between controls. Enter or Space activates buttons. Focus the transcript to scroll it with the keyboard.
 
-## Build from source
-Use Java 21, Python with cryptography, curl, and unzip. Run 'bash fetch-build-deps.sh' once, then './build.sh'. The APK toolkit is used for v2 signing; Android's apksig independently verifies the result. Keep the generated signing identity secure if you want later builds to update the same install. Existing identities can be supplied using MARGIN_SIGNING_DIR. Never distribute the signing key. 'node smoke.cjs app.html' runs the browser test if BROWSER_DEPS points to an installation of playwright-core and @sparticuz/chromium.
+Wide screens place the writing area beside the transcript. Smaller screens move navigation above the journal and stack the writing area below the transcript. Tested in offline Linux Chromium. Native Windows browsers and physical mobile devices still need qualification.
 
-## PC/browser preview
+## Privacy, drafts and optional rules
 
-Open `app.html` in a regular Chromium-based desktop browser (Brave, Chrome or Edge). The same HTML is bundled inside the Android APK. No web server or model connection is required for the existing browser interface. If clipboard access is blocked, use the manual handoff field. The Android-only email draft button is currently not available in browsers.
+- **Canon** separates confirmed events from unconfirmed hypotheses. Fresh packets include both under different labels, the premise, recap and up to eight recent turns. **Notes** never enters a generated prompt. Anything pasted into the transcript or canon can reach a future packet.
+- **Saves → Dot drafts** stores one address separately in this browser or app. Use **Save address**, then **Scene → Draft to Dot** to request a fresh packet in your mail composer. Check the address and complete body before sending. Blank the field and save to clear. A mail handler is required. If the packet is too long, the body is truncated by your client or nothing opens, copy the preview manually. Opening a draft shares its contents with the mail app, which may sync drafts.
+- **Rules** enables status and dice independently for each campaign. Both start off. You edit the sheet. Rolls stay local unless you attach the latest roll. A new roll, disabling dice or recording the turn clears the attachment. Repeated copies for the same turn retain it.
+- **Saves → Save checkpoint** captures the canon, status settings and transcript position. **Fork here** creates a separate campaign with a blank notebook, no pending rolls and the earlier transcript. Start a fresh narrator chat.
+- Local storage, clipboard contents and JSON backups are unencrypted. A backup contains **every campaign including notebooks and drafts**, excluding the Dot address.
 
-The browser uses localStorage. Keep the file path and browser profile stable; persistence for `file:` URLs can vary by browser. Export JSON backups frequently, and transfer campaigns explicitly using Export/Import. No live sync is provided. Private notes are included in backups.
+## Backups and recovery
 
-PC support is a preview, not a verified Windows release. Desktop-specific layout, reliable persistence, configurable Dot handoffs, and physical-device upgrade tests still need qualification.
+In **Saves**, choose **Export backup** and check the resulting file. On the destination, choose the JSON file or paste its contents and use **Import as copies**. Imports add copies with fresh IDs and select the incoming active campaign. Repeated imports make additional copies. Check the result before removing anything. Keep separate backups of both devices.
+
+The file limit is 12 MiB and actual local storage can be smaller. A failed import leaves the open journal unchanged. A save warning means edits may exist only in the open tab. Export before closing it. If another tab saved first, export this tab, reload and reconcile via import. If existing data cannot be read, use **Export original** to rescue the untouched bytes as text and recover in a separate profile. Avoid editing the same journal in multiple windows.
+
+## Android
+
+Use an up-to-date Android System WebView on Android 7 or newer. There is no published 1.2 APK. For an existing installation, export a backup first. Install only a trusted APK with the same package and original signing certificate. If Android requests an uninstall, stop. Uninstalling or clearing app data removes the journal. After an update, check the campaign, notes, transcript and checkpoints before continuing.
+
+The app uses the Android document picker for export/import, the system clipboard, and explicit external intents for ChatGPT and email. Journal use is offline. Sending or fetching a narrator reply happens outside Margin.
+
+### Maintainer build
+
+Use Linux x86-64, Java 21, Python 3 with cryptography, Bash, Git, curl and unzip. Use a clean checkout. Dependency retrieval needs network access. Keep the original toolkit signing pair and trusted previous APK outside the repository.
+
+```bash
+bash fetch-build-deps.sh
+export MARGIN_SIGNING_DIR=/private/path/to/original-pair
+export MARGIN_REFERENCE_APK=/private/path/to/trusted-1.1.apk
+./build.sh
+```
+
+The signing directory must already contain `signing-key.pem` and `signing-cert.der`. Packaging checks the previous APK via the pinned toolkit, verifies the signed output and embedded HTML, and runs Android apksig. Only use `dist/Margin-Android.apk` after a successful build. The build also copies `dist/Margin.html`. The previous APK alone cannot sign updates. A successful signature check still requires a device upgrade test.
+
+## Development
+
+- [Architecture and storage](docs/ARCHITECTURE.md)
+- [Qualification and reproducible test commands](docs/QA-1.2.md)
+- [Changelog](CHANGELOG.md)
+- [Historical 1.1 intake](docs/BASELINE-AUDIT.md)
