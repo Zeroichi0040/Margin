@@ -5,6 +5,7 @@ const assert = require('node:assert/strict');
 const path = require('node:path');
 const html = fs.readFileSync(path.join(__dirname, '..', 'app.html'), 'utf8');
 const js = html.split('<script>')[1].split('</script>')[0];
+new vm.Script(js); // Parse the complete application before isolating core functions.
 const start = js.indexOf('function status(');
 const buildStart = js.indexOf('function build(fresh,');
 const buildEnd = js.indexOf('function manual(', buildStart);
