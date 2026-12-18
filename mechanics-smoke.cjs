@@ -1,13 +1,12 @@
 const assert=require('node:assert/strict'), fs=require('node:fs'), os=require('node:os'), path=require('node:path');
 const {pathToFileURL}=require('node:url');
-const modules=process.env.BROWSER_DEPS||path.resolve('../crown-qa-tools/node_modules');
-const {chromium}=require(modules+'/playwright-core');
+const launch=require('./tests/browser.cjs');
 (async()=>{
- const pack=(await import(pathToFileURL(modules+'/@sparticuz/chromium/build/index.js').href)).default;
- const browser=await chromium.launch({executablePath:await pack.executablePath(),args:pack.args,headless:true});
+ if(!process.argv[2]) throw Error('Pass the previous app.html as the first argument.');
+ const browser=await launch();
  const tmp=fs.mkdtempSync(path.join(os.tmpdir(),'margin-upgrade-')), file=path.join(tmp,'app.html');
- fs.copyFileSync(process.argv[2]||'v1-checkpoint/Margin.html',file);
  try{
+  fs.copyFileSync(process.argv[2],file);
   const ctx=await browser.newContext({offline:true,viewport:{width:393,height:850},hasTouch:true,isMobile:true});
   const p=await ctx.newPage(), errors=[];
   p.on('pageerror',err=>errors.push(err.message));
@@ -24,8 +23,10 @@ const {chromium}=require(modules+'/playwright-core');
   await p.locator('[data-page=save]').tap();
   await p.locator('#checkpoint').tap();
   const prior=await packet();
+  const old=await p.evaluate(()=>JSON.parse(localStorage.getItem('margin-journal-v1')));
   fs.copyFileSync(process.argv[3]||'app.html',file);
   await p.reload();
+  assert.deepEqual(await p.evaluate(()=>JSON.parse(localStorage.getItem('margin-journal-v1'))),old);
   assert.match(await p.locator('#tape').innerText(),/The candle burns/);
   assert.equal(await packet(),prior,'upgraded campaigns have exactly the same freeform handoff by default');
   await p.locator('[data-page=mechanics]').tap();
@@ -66,6 +67,9 @@ const {chromium}=require(modules+'/playwright-core');
   assert.equal(await p.locator('#stats-enabled').isChecked(),false);
   assert.equal(await p.locator('#dice-enabled').isChecked(),false);
   assert.ok(await p.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1));
+  const saved=await p.evaluate(()=>JSON.parse(localStorage.getItem('margin-journal-v1')));
+  assert.equal(saved.campaigns[1].id,old.campaigns[1].id);
+  assert.equal(saved.campaigns[1].points[0].id,old.campaigns[1].points[0].id);
   assert.deepEqual(errors,[]);
   console.log('PASS: v1 browser-save upgrade, freeform byte parity, opt-in status/d20, roll attachment, notes excluded, legacy fork history, 393px.');
  }finally{await browser.close();fs.rmSync(tmp,{recursive:true,force:true});}
